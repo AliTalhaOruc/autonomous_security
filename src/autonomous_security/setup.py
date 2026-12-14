@@ -59,6 +59,8 @@ setup(
             'drone_detector = autonomous_security.drone_detector:main',
             'dataset_collector = autonomous_security.dataset_collector:main',
             'gimbal_tracker = autonomous_security.gimbal_tracker:main',
+            'target_mover = autonomous_security.target_mover:main',
+            'target_tracker = autonomous_security.target_tracker:main',
         ],
     },
 )

@@ -37,7 +37,7 @@ class DroneDetector(Node):
 
         self.bridge = CvBridge()
         self.latest_depth_image = None  
-        self.depth_window = deque(maxlen=7) # Son 7 kare hafızası
+        self.depth_window = deque(maxlen=3) # Son 7 kare hafızası
 
         try:
             pkg_share = get_package_share_directory('autonomous_security')
@@ -80,17 +80,25 @@ class DroneDetector(Node):
             current_frame_depth = -1.0
             if self.latest_depth_image is not None:
                 try:
-                    # Kutu içerisindeki derinlik piksellerini analiz et
-                    roi = self.latest_depth_image[ymin:ymax, xmin:xmax]
-                    # Sonsuz, NaN ve sıfır olmayan pikselleri ayıkla
-                    valid_roi = roi[(roi > 0.1) & (roi < 100.0) & (~np.isinf(roi)) & (~np.isnan(roi))]
-                    
-                    if valid_roi.size > 0:
-                        # Hatalı uç değerleri ezmek için medyanı (orta değeri) alıyoruz
-                        current_frame_depth = float(np.median(valid_roi))
-                except Exception:
-                    pass
+                    depth_h, depth_w = self.latest_depth_image.shape[:2]
 
+                    # Kutu yerine doğrudan dronun merkezi (cx, cy) etrafında minik bir alan alalım (örneğin 10x10 piksel)
+                    patch_size = 5
+                    sub_xmin = max(0, cx - patch_size)
+                    sub_xmax = min(depth_w, cx + patch_size)
+                    sub_ymin = max(0, cy - patch_size)
+                    sub_ymax = min(depth_h, cy + patch_size)
+
+                    roi = self.latest_depth_image[sub_ymin:sub_ymax, sub_xmin:sub_xmax]
+
+                    # Geçersiz pikselleri ele
+                    valid_roi = roi[(roi > 0.5) & (roi < 50.0) & (~np.isinf(roi)) & (~np.isnan(roi))]
+
+                    if valid_roi.size > 0:
+                        # Merkez noktasının medyanı doğrudan dronun gövdesinin net mesafesini verir
+                        current_frame_depth = float(np.median(valid_roi))
+                except Exception as e:
+                    self.get_logger().error(f"Derinlik matris hesap hatasi: {e}")
             # Karede derinlik yakalandıysa kayan pencereye ekle
             if current_frame_depth > 0.1:
                 self.depth_window.append(current_frame_depth)

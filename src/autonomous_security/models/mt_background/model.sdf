@@ -3,15 +3,6 @@
   <model name="mt_background">
     <static>true</static>
     <link name="bg_link">
-      <collision name="collision">
-        <geometry>
-          <heightmap>
-            <uri>model://mt_background/materials/textures/heightt.png</uri>
-            <size>125 125 125</size>
-            <pos>0 0 -72</pos>
-          </heightmap>
-        </geometry>
-      </collision>
 
       <visual name="visual">
         <geometry>
@@ -40,8 +31,8 @@
               <fade_dist>2</fade_dist>
             </blend>
             <uri>model://mt_background/materials/textures/heightt.png</uri>
-            <size>125 125 125</size>
-            <pos>0 0 -72</pos>
+            <size>175 200 125</size>
+            <pos>17 0 -72</pos>
           </heightmap>
         </geometry>
       </visual>

@@ -139,9 +139,9 @@ def generate_launch_description():
         arguments=[
             '-entity', 'husky',
             '-topic', 'robot_description',
-            '-x', '-17.0',
+            '-x', '0.0',
             '-y', '0.0',
-            '-z', '0.4',
+            '-z', '0.2',
             '-Y', '0.0'
         ],
         output='screen',

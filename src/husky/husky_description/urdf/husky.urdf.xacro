@@ -255,6 +255,16 @@
     <origin xyz="0.06 0 0" rpy="-1.57079632679 0 -1.57079632679"/>
   </joint>
 
+  <link name="turret_barrel_link"/>
+
+
+  <joint name="turret_barrel_joint" type="fixed">
+    <parent link="turret_camera_link"/>
+    <child link="turret_barrel_link"/>
+    <!-- Merminin çıkmasını istediğin namlu ucu konumu (Kameradan 12 cm ileri) -->
+    <origin xyz="0.12 0.0 0.0" rpy="0 0 0"/>
+  </joint>
+
   <!-- Gazebo Taret Kamerası Sensörü -->
   <gazebo reference="turret_camera_link">
     <sensor type="camera" name="anti_drone_camera">
