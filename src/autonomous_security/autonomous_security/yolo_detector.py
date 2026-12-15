@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 import os
 import math
+import time
 import numpy as np
 import rclpy
 from rclpy.node import Node
@@ -34,6 +35,7 @@ class TrackedTarget:
         self.initial_ray_x = 0.0
         self.initial_ray_y = 0.0
         self.has_ray = False
+        self.last_seen_time = 0.0
 
     def add_footprint_points(self, pts_xy):
         for px, py in pts_xy:
@@ -63,11 +65,17 @@ class YoloThreatDetector(Node):
         # Genel ve Sınıfa Özel Güven Eşikleri (False Positive Engelleme)
         self.default_conf_threshold = 0.60
         self.class_conf_thresholds = {
-            'house': 0.50,
-            'fire_station': 0.65,
-            'soldier': 0.68,
-            'tank': 0.75,
-            'stop_sign': 0.60
+            'house': 0.55,
+            'fire_station': 0.55,
+            'soldier': 0.62,
+            'tank': 0.70,
+            'stop_sign': 0.55
+        }
+
+        self.min_physical_width = {
+            'tank': 1.8,
+            'house': 2.2,
+            'fire_station': 2.2
         }
 
         self.threat_map = {
@@ -85,18 +93,16 @@ class YoloThreatDetector(Node):
         }
 
         # Büyük/uzun sınıflar için Anizotropik Sınırlı Dinamik (Bounded Dynamic) yapılandırması
-        # - max_long_span / max_short_span: En-boy oranı sınırı (yan yana 2 tankın birleşmesini engeller)
-        # - merge_gap_tolerance: Kesişen veya birbirine çok yakın ayak izlerini birleştirme toleransı (m)
         self.dynamic_class_config = {
             'tank': {
                 'prior_ray_offset': 1.8,
-                'footprint_margin': 2.0,
+                'footprint_margin': 1.8,
                 'r_along_max': 5.8,
-                'min_perp_radius': 2.0,
-                'max_perp_radius': 2.3,
-                'max_long_span': 8.5,
-                'max_short_span': 4.3,
-                'merge_gap_tolerance': 0.8,
+                'min_perp_radius': 1.7,
+                'max_perp_radius': 2.0,
+                'max_long_span': 8.1,
+                'max_short_span': 3.8,
+                'merge_gap_tolerance': 0.25,
             },
             'house': {
                 'prior_ray_offset': 3.0,
@@ -104,9 +110,9 @@ class YoloThreatDetector(Node):
                 'r_along_max': 11.0,
                 'min_perp_radius': 3.5,
                 'max_perp_radius': 8.0,
-                'max_long_span': 22.0,
-                'max_short_span': 16.0,
-                'merge_gap_tolerance': 1.5,
+                'max_long_span': 18.0,
+                'max_short_span': 14.0,
+                'merge_gap_tolerance': 1.0,
             },
             'fire_station': {
                 'prior_ray_offset': 3.0,
@@ -114,15 +120,15 @@ class YoloThreatDetector(Node):
                 'r_along_max': 11.0,
                 'min_perp_radius': 3.5,
                 'max_perp_radius': 8.0,
-                'max_long_span': 22.0,
-                'max_short_span': 16.0,
-                'merge_gap_tolerance': 1.5,
+                'max_long_span': 18.0,
+                'max_short_span': 14.0,
+                'merge_gap_tolerance': 1.0,
             }
         }
 
         self.CONFIRMATION_THRESHOLD = 5
         self.MIN_DEPTH_M = 0.5
-        self.MAX_DEPTH_M = 12.0
+        self.MAX_DEPTH_M = 11.5
 
         self.pending_targets = []
         self.locked_targets = []
@@ -201,17 +207,17 @@ class YoloThreatDetector(Node):
         bw = max(1, x2 - x1)
         bh = max(1, y2 - y1)
 
-        u_start = max(0, int(x1 + bw * 0.18))
-        u_end = min(img_w - 1, int(x2 - bw * 0.18))
-        v_start = max(0, int(y1 + bh * 0.18))
-        v_end = min(img_h - 1, int(y2 - bh * 0.22))
+        u_start = max(0, int(x1 + bw * 0.14))
+        u_end = min(img_w - 1, int(x2 - bw * 0.14))
+        v_start = max(0, int(y1 + bh * 0.15))
+        v_end = min(img_h - 1, int(y2 - bh * 0.18))
 
         if u_end <= u_start or v_end <= v_start:
             return np.empty((0, 3), dtype=np.float64)
 
         us = np.linspace(u_start, u_end, grid_n, dtype=int)
         vs = np.linspace(v_start, v_end, grid_n, dtype=int)
-        max_diff = min(2.5, max(1.2, depth_m * 0.25))
+        max_diff = min(3.2, max(1.5, depth_m * 0.30))
 
         pts = []
         for v in vs:
@@ -264,14 +270,16 @@ class YoloThreatDetector(Node):
             if conf < min_conf:
                 continue
 
+            img_h, img_w = self.latest_depth_image.shape[:2]
             x1, y1, x2, y2 = map(int, box.xyxy[0])
+
             u_center = int((x1 + x2) / 2)
             v_center = int((y1 + y2) / 2)
 
-            # STANDART SAPMA (DEPTH VARIANCE) FILTRESI (Ev/Duvar ayrımı)
+            # STANDART SAPMA (DEPTH VARIANCE) FILTRESI (Ev/İtfaiye/Duvar ayrımı)
             full_depth_patch = self.latest_depth_image[
-                max(0, y1):min(self.latest_depth_image.shape[0], y2),
-                max(0, x1):min(self.latest_depth_image.shape[1], x2)
+                max(0, y1):min(img_h, y2),
+                max(0, x1):min(img_w, x2)
             ]
             valid_full_depths = full_depth_patch[
                 np.isfinite(full_depth_patch) & (full_depth_patch > 0)
@@ -281,16 +289,12 @@ class YoloThreatDetector(Node):
                 if np.median(valid_full_depths) > 100:
                     valid_full_depths /= 1000.0
                 depth_std = float(np.std(valid_full_depths))
-                if class_name == "house":
-                    if depth_std < 0.25:
+                if class_name in ("house", "fire_station"):
+                    if depth_std < 0.11:
                         self.get_logger().warn(
-                            f"[ELENDI - DUVAR] Hatalı Ev Tespiti! Std: {depth_std:.3f} < 0.25 | BBox: [{x1},{y1},{x2},{y2}]"
+                            f"[ELENDI - DUVAR] Hatalı {class_name} Tespiti! Std: {depth_std:.3f} < 0.11"
                         )
                         continue
-                    else:
-                        self.get_logger().info(
-                            f"[ONAYLANDI - EV] Gerçek Ev! Std: {depth_std:.3f} >= 0.25"
-                        )
 
             # Merkez ROI derinlik hesabı
             h_roi = max(1, int((y2 - y1) * 0.1))
@@ -325,6 +329,10 @@ class YoloThreatDetector(Node):
             ray_dir = (vx / v_norm, vy / v_norm) if v_norm > 1e-3 else (0.0, 0.0)
 
             bbox_width_m = (x2 - x1) * depth_m / self.fx
+            min_w = self.min_physical_width.get(class_name, 0.0)
+            if min_w > 0.0 and bbox_width_m < min_w:
+                continue
+
             sample_map_pts = [(map_x, map_y)]
             if class_name in self.dynamic_class_config:
                 pts_cam = self._extract_sparse_cam_points(x1, y1, x2, y2, depth_m)
@@ -460,6 +468,44 @@ class YoloThreatDetector(Node):
                 if merged_any:
                     break
 
+    def _is_point_inside_target(self, target: TrackedTarget, x: float, y: float, margin: float = 0.0) -> bool:
+        if target.class_name in self.dynamic_class_config and target.vis_min_x <= target.vis_max_x:
+            return (
+                (target.vis_min_x - margin) <= x <= (target.vis_max_x + margin)
+                and (target.vis_min_y - margin) <= y <= (target.vis_max_y + margin)
+            )
+        r = self.static_match_thresholds.get(target.class_name, 1.5)
+        return math.hypot(x - target.final_x, y - target.final_y) <= (r + margin)
+
+    def _resolve_cross_class_conflict(self, candidate: TrackedTarget) -> bool:
+        """
+        Farklı sınıfların iç içe marker oluşturmasını engeller.
+        Bina kilitlendiğinde köşesinde yanlış kilitlenmiş tank varsa otomatik siler.
+        """
+        cx, cy = candidate.final_x, candidate.final_y
+        to_remove = []
+
+        for locked in self.locked_targets:
+            if locked.class_name == candidate.class_name:
+                continue
+
+            if candidate.class_name in ("house", "fire_station") and locked.class_name == "tank":
+                if self._is_point_inside_target(candidate, locked.final_x, locked.final_y, margin=0.4):
+                    to_remove.append(locked)
+                    continue
+
+            if self._is_point_inside_target(locked, cx, cy, margin=0.35):
+                return False
+
+        for rem in to_remove:
+            self.deleted_target_ids.append(rem.target_id)
+            self.locked_targets.remove(rem)
+            print(
+                f"[TEMİZLENDİ] Bina içine düşen hatalı {rem.class_name.upper()}_{rem.target_id:03d} silindi."
+            )
+
+        return True
+
     def process_detection(self, class_name, conf, x, y, depth_m,
                           bbox_width_m=0.0, ray_dir=(0.0, 0.0), sample_map_pts=None):
         if sample_map_pts is None:
@@ -502,12 +548,19 @@ class YoloThreatDetector(Node):
                 if valid_new_pts:
                     best_locked.add_footprint_points(valid_new_pts)
                     fp_cx, fp_cy = best_locked.footprint_center()
-                    best_locked.final_x = 0.85 * best_locked.final_x + 0.15 * fp_cx
-                    best_locked.final_y = 0.85 * best_locked.final_y + 0.15 * fp_cy
+                    best_locked.final_x = 0.70 * best_locked.final_x + 0.30 * fp_cx
+                    best_locked.final_y = 0.70 * best_locked.final_y + 0.30 * fp_cy
                     self._consolidate_overlapping_targets()
+                    if best_locked.class_name in ("house", "fire_station"):
+                        self._resolve_cross_class_conflict(best_locked)
             return
 
-        # B) Bekleyen adaylarla eşleştirme
+        # B) Süresi dolmuş (6 sn içinde onaylanmamış) gürültü adaylarını temizle
+        now_t = time.time()
+        self.pending_targets = [
+            c for c in self.pending_targets if (now_t - c.last_seen_time) <= 6.0
+        ]
+
         matched_candidate = None
         best_cand_dist = float('inf')
 
@@ -518,21 +571,20 @@ class YoloThreatDetector(Node):
             avg_y = sum(p[1] for p in candidate.observations) / len(candidate.observations)
             dist = math.hypot(x - avg_x, y - avg_y)
 
-            cand_radius = (
-                self.dynamic_class_config[class_name]['r_along_max']
-                if is_dynamic else self.static_match_thresholds.get(class_name, 2.0)
-            )
+            cand_radius = 2.8 if is_dynamic else self.static_match_thresholds.get(class_name, 2.0)
             if dist < cand_radius and dist < best_cand_dist:
                 best_cand_dist = dist
                 matched_candidate = candidate
 
         if matched_candidate is not None:
+            matched_candidate.last_seen_time = now_t
             matched_candidate.observations.append((x, y))
             matched_candidate.sample_points.extend(sample_map_pts)
             if math.hypot(ray_dir[0], ray_dir[1]) > 0.5:
                 matched_candidate.ray_dirs.append(ray_dir)
 
-            if len(matched_candidate.observations) >= self.CONFIRMATION_THRESHOLD:
+            req_frames = 3 if class_name in ("house", "fire_station") else (5 if class_name == "tank" else self.CONFIRMATION_THRESHOLD)
+            if len(matched_candidate.observations) >= req_frames:
                 avg_x = sum(p[0] for p in matched_candidate.observations) / len(matched_candidate.observations)
                 avg_y = sum(p[1] for p in matched_candidate.observations) / len(matched_candidate.observations)
 
@@ -562,6 +614,10 @@ class YoloThreatDetector(Node):
                     matched_candidate.final_x = avg_x
                     matched_candidate.final_y = avg_y
 
+                if not self._resolve_cross_class_conflict(matched_candidate):
+                    self.pending_targets.remove(matched_candidate)
+                    return
+
                 matched_candidate.is_locked = True
                 self.locked_targets.append(matched_candidate)
                 self.pending_targets.remove(matched_candidate)
@@ -577,6 +633,7 @@ class YoloThreatDetector(Node):
         else:
             threat_score = self.threat_map.get(class_name, 0.40)
             new_target = TrackedTarget(self.global_id_counter, class_name, threat_score)
+            new_target.last_seen_time = now_t
             new_target.observations.append((x, y))
             new_target.sample_points.extend(sample_map_pts)
             if math.hypot(ray_dir[0], ray_dir[1]) > 0.5:
